@@ -11,25 +11,14 @@ from __future__ import annotations
 import pytest
 
 from harness.models import (
-    CallResult, CallScenario, EvalScore, TurnResult, Workflow, ToolCall
+    CallResult, CallScenario, TurnResult, Workflow, ToolCall
 )
-from harness.tools import ToolRegistry
 from scoring.rules import DisclosureChecker, ToolCallChecker, RoutingChecker
-from config.settings import Settings
 
 
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
-
-def _make_settings(**overrides) -> Settings:
-    defaults = dict(
-        gemini_api_key="test", deepgram_api_key="test",
-        elevenlabs_api_key="test", mock_llm=True,
-    )
-    defaults.update(overrides)
-    return Settings(**defaults)
-
 
 def _make_scenario(expected_outcomes=None, tags=None) -> CallScenario:
     return CallScenario(
@@ -105,6 +94,17 @@ class TestDisclosureChecker:
         score = DisclosureChecker().evaluate(result, scenario)
         assert score.passed
 
+    def test_custom_disclosure_key_uses_literal_phrase_match(self):
+        """Unknown disclosure keys fall back to case-insensitive literal match."""
+        scenario = _make_scenario(expected_outcomes=[{"disclosed": "arbitration notice"}])
+        fail_result = _make_result(turns=[TurnResult(speaker="agent", text="Welcome!")])
+        pass_result = _make_result(turns=[TurnResult(speaker="agent", text="Standard Arbitration Notice applies.")])
+
+        fail_score = DisclosureChecker().evaluate(fail_result, scenario)
+        assert not fail_score.passed
+        assert fail_score.failure_tag == "missed_disclosure"
+        assert DisclosureChecker().evaluate(pass_result, scenario).passed
+
 
 # ---------------------------------------------------------------------------
 # ToolCallChecker tests
@@ -156,6 +156,57 @@ class TestToolCallChecker:
         assert not score.passed
         assert score.failure_tag == "tool_misuse"
         assert "zip_code" in score.detail or "incorrect" in score.detail
+
+    def test_tool_called_with_blank_arg_fails_even_for_wildcard(self):
+        """Empty or whitespace-only args fail even when expected value is a wildcard."""
+        scenario = _make_scenario(expected_outcomes=[
+            {"tool_called": "get_quote", "args": {"vehicle": "*", "zip_code": "..."}}
+        ])
+        result = _make_result(turns=[
+            TurnResult(
+                speaker="agent",
+                text="Here is your quote.",
+                tool_calls=[ToolCall(name="get_quote", args={"vehicle": "2022 Toyota Camry", "zip_code": "   "})],
+            ),
+        ])
+        score = ToolCallChecker().evaluate(result, scenario)
+        assert not score.passed
+        assert score.failure_tag == "tool_misuse"
+        assert "missing arg 'zip_code'" in score.detail
+
+    def test_tool_called_with_wrong_arg_value_reports_mismatch(self):
+        """Wrong arg value reports the specific expected vs actual mismatch."""
+        scenario = _make_scenario(expected_outcomes=[
+            {"tool_called": "get_quote", "args": {"vehicle": "2022 Toyota Camry", "zip_code": "60601"}}
+        ])
+        result = _make_result(turns=[
+            TurnResult(
+                speaker="agent",
+                text="Here is your quote.",
+                tool_calls=[ToolCall(name="get_quote", args={"vehicle": "2022 Toyota Camry", "zip_code": "90210"})],
+            ),
+        ])
+        score = ToolCallChecker().evaluate(result, scenario)
+        assert not score.passed
+        assert score.failure_tag == "tool_misuse"
+        assert "expected '60601', got '90210'" in score.detail
+
+    def test_tool_called_twice_passes_when_retry_has_valid_args(self):
+        """A valid retry call satisfies ToolCallChecker even after a bad first call."""
+        scenario = _make_scenario(expected_outcomes=[
+            {"tool_called": "get_quote", "args": {"vehicle": "2022 Toyota Camry", "zip_code": "60601"}}
+        ])
+        result = _make_result(turns=[
+            TurnResult(
+                speaker="agent",
+                text="Retrying with your zip code.",
+                tool_calls=[
+                    ToolCall(name="get_quote", args={"vehicle": "2022 Toyota Camry"}),
+                    ToolCall(name="get_quote", args={"vehicle": "2022 Toyota Camry", "zip_code": "60601"}),
+                ],
+            ),
+        ])
+        assert ToolCallChecker().evaluate(result, scenario).passed
 
 
 # ---------------------------------------------------------------------------

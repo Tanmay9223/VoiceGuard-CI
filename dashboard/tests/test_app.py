@@ -46,14 +46,21 @@ with tempfile.TemporaryDirectory() as d:
 
     with patch("pathlib.Path.exists", return_value=True):
         with patch("pathlib.Path.glob", return_value=[dummy_file]):
-            from dashboard.app import load_runs, _decision_badge
+            from dashboard.app import load_runs, _decision_badge, _decision_class, _score_color
 
-def test_decision_badge():
+def test_decision_helpers():
     assert _decision_badge("ship") == "✅ SHIP"
     assert _decision_badge("ship_with_warnings") == "⚠️ WARN"
     assert _decision_badge("block_merge") == "🚫 BLOCK"
-    assert _decision_badge("other") == "OTHER"
-    assert _decision_badge("unknown") == "UNKNOWN"
+    assert _decision_badge("custom") == "CUSTOM"
+
+    assert _decision_class("ship") == "decision-ship"
+    assert _decision_class("ship_with_warnings") == "decision-warn"
+    assert _decision_class("block_merge") == "decision-block"
+    assert _decision_class("custom") == "decision-ship"
+
+    assert _score_color(0.95, 0.90) == "🟢"
+    assert _score_color(0.85, 0.90) == "🔴"
 
 def test_load_runs_dir_not_exists(tmp_path):
     with patch("dashboard.app.RESULTS_DIR", tmp_path / "nonexistent"):

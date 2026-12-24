@@ -1,61 +1,66 @@
+import json
+from unittest.mock import Mock
+
 import pytest
-from unittest.mock import Mock, patch, MagicMock
-from pathlib import Path
+import yaml
+
+from harness.loader import ScenarioLoader
+from harness.models import Workflow
 from mining.generator import generate_scenario
 from mining.models import FailureEvent, ProductionCall, ProductionTurn
 
+
 @pytest.fixture
-def mock_failure():
+def sample_failure():
     call = ProductionCall(
         call_id="call-123",
         turns=[
             ProductionTurn(speaker="caller", text="Hello"),
-            ProductionTurn(speaker="agent", text="Hi, how can I help?")
-        ]
+            ProductionTurn(speaker="agent", text="Hi, how can I help?"),
+        ],
     )
     return FailureEvent(
         call_id="call-123",
-        failure_tags=["hallucination"],
-        call_data=call
+        failure_tags=["missed_disclosure"],
+        call_data=call,
     )
 
-@pytest.fixture
-def mock_llm_provider():
-    provider = Mock()
-    return provider
 
-def test_generate_scenario_malformed_json_returns_none(mock_failure, mock_llm_provider):
-    mock_llm_provider.complete.return_value = "invalid json {[[[]]}"
+def test_generate_scenario_malformed_json_returns_none(sample_failure, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    llm = Mock()
+    llm.complete.return_value = "invalid json {[[[]]}"
 
-    with patch("mining.generator.logger") as mock_logger:
-        result = generate_scenario(mock_failure, mock_llm_provider)
+    result = generate_scenario(sample_failure, llm)
 
-        assert result is None
-        mock_logger.error.assert_called_once()
-        args, _ = mock_logger.error.call_args
-        assert "[Generator] Failed to generate scenario from LLM: %s" == args[0]
+    assert result is None
+    assert not (tmp_path / "scenarios/regression/pending").exists()
 
-def test_generate_scenario_valid_json_returns_path(mock_failure, mock_llm_provider, tmp_path):
-    import json
-    valid_json = {
+
+def test_generate_scenario_writes_schema_valid_yaml_and_strips_fences(sample_failure, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    payload = {
         "workflow": "quote",
-        "caller_persona": "A user",
-        "opening_line": "Hello",
-        "expected_outcomes": []
+        "caller_persona": "A user asking for an auto quote.",
+        "opening_line": "Hi, can I get a quote?",
+        "expected_outcomes": [{"disclosed": "premium disclaimer"}],
     }
-    mock_llm_provider.complete.return_value = json.dumps(valid_json)
+    llm = Mock()
+    llm.complete.return_value = f"```json\n{json.dumps(payload)}\n```"
 
-    with patch("mining.generator.Path") as mock_path_class:
-        mock_out_dir = MagicMock()
-        mock_path_class.return_value = mock_out_dir
+    out_path = generate_scenario(sample_failure, llm)
 
-        mock_out_path = MagicMock()
-        mock_out_dir.__truediv__.return_value = mock_out_path
+    assert out_path is not None
+    assert out_path.exists()
+    assert out_path.name == "regression-call-123.yaml"
 
-        mock_file = Mock()
-        mock_out_path.open.return_value.__enter__.return_value = mock_file
+    raw = yaml.safe_load(out_path.read_text())
+    assert raw["tags"] == ["regression", "missed_disclosure"]
+    assert raw["failure_class"] == "missed_disclosure"
 
-        result = generate_scenario(mock_failure, mock_llm_provider)
-
-        assert result is mock_out_path
-        mock_out_path.open.assert_called_once_with("w")
+    # Must conform to the repository's real ScenarioLoader schema
+    scenario = ScenarioLoader().load(out_path)
+    assert scenario.id == "regression-call-123"
+    assert scenario.workflow == Workflow.QUOTE
+    assert scenario.turns[0].text == "Hi, can I get a quote?"
+    assert scenario.expected_outcomes == [{"args": {}, "disclosed": "premium disclaimer"}]

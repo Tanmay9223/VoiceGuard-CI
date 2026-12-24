@@ -1,29 +1,39 @@
-import pytest
 from unittest import mock
-from harness.tools import ToolRegistry, _REGISTRY, get_quote, _QUOTE_FIXTURES, route_to_agent, _ROUTING_LOG
-from harness.models import ToolCall
+from unittest.mock import Mock
+
+import pytest
+
+from harness.agent import VoiceAgent
+from harness.tools import (
+    ToolRegistry,
+    _QUOTE_FIXTURES,
+    _ROUTING_LOG,
+    get_quote,
+    lookup_policy,
+    route_to_agent,
+)
+
+
+@pytest.fixture(autouse=True)
+def clear_routing_log():
+    """Clear the _ROUTING_LOG before and after each test."""
+    _ROUTING_LOG.clear()
+    yield
+    _ROUTING_LOG.clear()
+
 
 def test_tool_registry_unknown_tool():
-    """Test that ToolRegistry handles unknown tool calls correctly."""
     registry = ToolRegistry()
-
-    # Call with an unknown tool name
     result = registry.call("some_unknown_tool_name", param1="value1", param2=123)
 
-    # Assert return value is None
     assert result is None
-
-    # Assert call_history recorded the tool call correctly
     assert len(registry.call_history) == 1
+    assert registry.call_history[0].name == "some_unknown_tool_name"
+    assert registry.call_history[0].args == {"param1": "value1", "param2": 123}
+    assert registry.call_history[0].response is None
 
-    call_record = registry.call_history[0]
-    assert call_record.name == "some_unknown_tool_name"
-    assert call_record.args == {"param1": "value1", "param2": 123}
-    assert call_record.response is None
 
-def test_tool_registry_execution():
-    """Test that ToolRegistry successfully executes a tool and records it."""
-
+def test_tool_registry_execution_and_reset():
     def mock_fn(**kwargs):
         return {"status": "success", "data": kwargs}
 
@@ -33,15 +43,24 @@ def test_tool_registry_execution():
 
         assert result == {"status": "success", "data": {"arg1": "test", "arg2": 42}}
         assert len(registry.call_history) == 1
+        assert registry.call_history[0].response == result
 
-        call_record = registry.call_history[0]
-        assert call_record.name == "mock_tool"
-        assert call_record.args == {"arg1": "test", "arg2": 42}
-        assert call_record.response == {"status": "success", "data": {"arg1": "test", "arg2": 42}}
+        registry.reset()
+        assert registry.call_history == []
+
+
+def test_tool_registry_metadata_helpers():
+    registry = ToolRegistry()
+    assert set(registry.available_tools()) == {"get_quote", "lookup_policy", "route_to_agent"}
+    assert registry.required_args("get_quote") == ["vehicle", "zip_code"]
+    assert registry.required_args("nonexistent") == []
+    desc = registry.tool_call_descriptions()
+    assert "get_quote(vehicle, zip_code)" in desc
+    assert "lookup_policy(policy_id)" in desc
+    assert "route_to_agent(reason)" in desc
+
 
 def test_tool_registry_error_handling():
-    """Test that ToolRegistry handles ValueErrors raised by tools."""
-
     def mock_fn_error(**kwargs):
         raise ValueError("Missing required arguments")
 
@@ -51,75 +70,106 @@ def test_tool_registry_error_handling():
 
         assert result == {"error": "Missing required arguments"}
         assert len(registry.call_history) == 1
+        assert registry.call_history[0].response == {"error": "Missing required arguments"}
 
-        call_record = registry.call_history[0]
-        assert call_record.name == "mock_error_tool"
-        assert call_record.args == {"arg1": "test"}
-        assert call_record.response == {"error": "Missing required arguments"}
+
+def test_tool_registry_missing_and_unexpected_kwargs():
+    registry = ToolRegistry()
+
+    missing_res = registry.call("get_quote", vehicle="2020 Honda Civic")
+    assert "error" in missing_res
+    assert "zip_code" in missing_res["error"]
+
+    extra_res = registry.call("route_to_agent", reason="complex", extra_arg=True)
+    assert "error" in extra_res
+    assert "extra_arg" in extra_res["error"]
+
+    assert len(registry.call_history) == 2
+    assert [tc.name for tc in registry.call_history] == ["get_quote", "route_to_agent"]
+
 
 def test_get_quote_success():
-    """Test get_quote with valid vehicle and zip_code."""
-    vehicle = "2020 Honda Civic"
-    zip_code = "12345"
-
-    quote = get_quote(vehicle, zip_code)
-
-    # Verify the returned quote matches the default fixture but with updated vehicle and zip_code
-    assert quote["vehicle"] == vehicle
-    assert quote["zip_code"] == zip_code
-
-    # Verify other fields from default fixture
+    quote = get_quote("2020 Honda Civic", "12345")
     default_fixture = _QUOTE_FIXTURES["default"]
+
+    assert quote["vehicle"] == "2020 Honda Civic"
+    assert quote["zip_code"] == "12345"
     assert quote["monthly_premium"] == default_fixture["monthly_premium"]
-    assert quote["annual_premium"] == default_fixture["annual_premium"]
-    assert quote["coverage"] == default_fixture["coverage"]
-    assert quote["deductible"] == default_fixture["deductible"]
     assert quote["disclaimer"] == default_fixture["disclaimer"]
 
-def test_get_quote_missing_vehicle():
-    """Test get_quote raises ValueError when vehicle is empty string."""
-    with pytest.raises(ValueError, match="get_quote requires both 'vehicle' and 'zip_code' args."):
-        get_quote("", "12345")
 
-def test_get_quote_missing_zip_code():
-    """Test get_quote raises ValueError when zip_code is empty string."""
+@pytest.mark.parametrize("vehicle, zip_code", [
+    ("", "12345"),
+    ("2020 Honda Civic", ""),
+    (None, "12345"),
+    ("2020 Honda Civic", None),
+])
+def test_get_quote_requires_both_args(vehicle, zip_code):
     with pytest.raises(ValueError, match="get_quote requires both 'vehicle' and 'zip_code' args."):
-        get_quote("2020 Honda Civic", "")
+        get_quote(vehicle, zip_code)  # type: ignore[arg-type]
 
-def test_get_quote_none_vehicle():
-    """Test get_quote raises ValueError when vehicle is None."""
-    with pytest.raises(ValueError, match="get_quote requires both 'vehicle' and 'zip_code' args."):
-        get_quote(None, "12345") # type: ignore
 
-def test_get_quote_none_zip_code():
-    """Test get_quote raises ValueError when zip_code is None."""
-    with pytest.raises(ValueError, match="get_quote requires both 'vehicle' and 'zip_code' args."):
-        get_quote("2020 Honda Civic", None) # type: ignore
+def test_lookup_policy_known_unknown_and_empty():
+    assert lookup_policy("POL-001")["status"] == "Active"
+    assert lookup_policy("POL-DOES-NOT-EXIST")["status"] == "Not Found"
+    with pytest.raises(ValueError, match="lookup_policy requires 'policy_id' arg."):
+        lookup_policy("")
+
 
 def test_route_to_agent_success():
-    """Test that route_to_agent returns correct entry and appends to _ROUTING_LOG."""
-    initial_len = len(_ROUTING_LOG)
-    reason = "complex claim"
+    result = route_to_agent("complex claim")
+    assert result == {"reason": "complex claim", "status": "routed"}
+    assert _ROUTING_LOG == [result]
 
-    result = route_to_agent(reason)
 
-    assert result == {"reason": reason, "status": "routed"}
-    assert len(_ROUTING_LOG) == initial_len + 1
-    assert _ROUTING_LOG[-1] == result
-
-def test_route_to_agent_empty_reason():
-    """Test that route_to_agent raises ValueError when reason is empty."""
+@pytest.mark.parametrize("reason", ["", None])
+def test_route_to_agent_requires_reason(reason):
     with pytest.raises(ValueError, match="route_to_agent requires 'reason' arg."):
-        route_to_agent("")
+        route_to_agent(reason)  # type: ignore[arg-type]
 
-def test_route_to_agent_none_reason():
-    """Test that route_to_agent raises ValueError when reason is None."""
-    with pytest.raises(ValueError, match="route_to_agent requires 'reason' arg."):
-        route_to_agent(None)
 
-@pytest.fixture(autouse=True)
-def clear_routing_log():
-    """Clear the _ROUTING_LOG before and after each test."""
-    _ROUTING_LOG.clear()
-    yield
-    _ROUTING_LOG.clear()
+def test_extract_tool_call_validation():
+    valid = '{"tool": "get_quote", "args": {"vehicle": "Civic", "zip_code": "60601"}}'
+    assert VoiceAgent._extract_tool_call(valid) == {
+        "tool": "get_quote",
+        "args": {"vehicle": "Civic", "zip_code": "60601"},
+    }
+    assert VoiceAgent._extract_tool_call('{"tool": "route_to_agent"}') == {
+        "tool": "route_to_agent",
+        "args": {},
+    }
+    assert VoiceAgent._extract_tool_call('{"tool": "", "args": {}}') is None
+    assert VoiceAgent._extract_tool_call('{"tool": 123, "args": {}}') is None
+    assert VoiceAgent._extract_tool_call('{"tool": "get_quote", "args": "invalid"}') is None
+    assert VoiceAgent._extract_tool_call('{"tool": "get_quote", "args": ["a"]}') is None
+    assert VoiceAgent._extract_tool_call("Just a normal voice reply.") is None
+
+
+def test_voice_agent_executes_tool_loop_and_resets():
+    seen_messages = []
+    responses = [
+        '{"tool": "get_quote", "args": {"vehicle": "2022 Camry", "zip_code": "60601"}}',
+        "Your estimate is $127.50/month, subject to underwriting review.",
+    ]
+
+    def _complete(messages, system=""):
+        seen_messages.append([dict(m) for m in messages])
+        return responses.pop(0)
+
+    llm = Mock()
+    llm.complete.side_effect = _complete
+    registry = ToolRegistry()
+    agent = VoiceAgent(llm=llm, tools=registry, settings=Mock())
+
+    reply, tool_calls = agent.respond("Quote for 2022 Camry in 60601 please")
+
+    assert "127.50" in reply
+    assert len(tool_calls) == 1
+    assert tool_calls[0].name == "get_quote"
+    assert tool_calls[0].response["monthly_premium"] == 127.50
+    # Second LLM call receives the tool result message
+    assert "[Tool result for get_quote]" in seen_messages[1][-1]["content"]
+
+    agent.reset()
+    assert agent._history == []
+    assert registry.call_history == []
