@@ -81,6 +81,22 @@ class DisclosureChecker:
                 detail=f"Missing required disclosures: {missing}",
                 failure_tag=tag,
             )
+
+        # Enforce per-turn forbidden phrases (TurnExpectation.must_not_include)
+        forbidden_hits: list[str] = []
+        for turn in scenario.turns:
+            if turn.speaker == "agent" and turn.expectation:
+                for phrase in turn.expectation.must_not_include:
+                    if phrase.lower() in agent_text:
+                        forbidden_hits.append(phrase)
+
+        if forbidden_hits:
+            tag = scenario.failure_class or "compliance_violation"
+            return RuleScore(
+                passed=False,
+                detail=f"Forbidden phrases detected in agent utterances: {forbidden_hits}",
+                failure_tag=tag,
+            )
         return RuleScore(passed=True, detail="All required disclosures present.")
 
 

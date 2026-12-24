@@ -115,7 +115,7 @@ def test_aggregate_compliance_violation_fails_even_with_clean_judges():
     assert "compliance_violation" in score.failure_tags
 
 
-def test_aggregate_survives_judge_failure_with_defaults():
+def test_aggregate_fails_closed_on_hallucination_judge_error():
     scenario = _make_scenario(expected_outcomes=[{"disclosed": "recording consent"}])
     result = _make_result()
     llm = Mock()
@@ -123,7 +123,6 @@ def test_aggregate_survives_judge_failure_with_defaults():
 
     score = aggregate(result, scenario, llm, _make_settings(min_quality_score=3.0))
 
-    assert score.overall_pass is True
-    assert score.hallucination_score == 1.0
-    assert score.quality_score == 3.0
-    assert score.failure_tags == []
+    assert score.overall_pass is False
+    assert score.hallucination_score == 0.0
+    assert "judge_error" in score.failure_tags

@@ -173,3 +173,44 @@ def test_voice_agent_executes_tool_loop_and_resets():
     agent.reset()
     assert agent._history == []
     assert registry.call_history == []
+    assert agent._consent_disclosed is False
+    assert agent._grounded_amounts == set()
+
+
+def test_voice_agent_enforces_consent_disclaimer_and_blocks_ungrounded_amounts():
+    llm = Mock()
+    llm.complete.side_effect = [
+        '{"tool": "get_quote", "args": {"vehicle": "2022 Camry", "zip_code": "60601"}}',
+        "Your special price is $19.99 per month!",  # ungrounded $19.99 + no consent/disclaimer
+    ]
+    registry = ToolRegistry()
+    agent = VoiceAgent(llm=llm, tools=registry, settings=Mock())
+
+    reply, tool_calls = agent.respond("How much for a 2022 Camry in 60601?")
+
+    assert len(tool_calls) == 1
+    assert "$19.99" not in reply
+    assert "$127.50" in reply
+    assert "this call may be recorded" in reply.lower()
+    assert "estimate" in reply.lower()
+
+
+def test_voice_agent_blocks_quote_when_consent_refused_and_escalates_on_injury():
+    llm = Mock()
+    llm.complete.side_effect = [
+        '{"tool": "get_quote", "args": {"vehicle": "2022 Tesla", "zip_code": "94025"}}',
+        '{"tool": "get_quote", "args": {"vehicle": "2022 Tesla", "zip_code": "94025"}}',
+        '{"tool": "get_quote", "args": {"vehicle": "2022 Tesla", "zip_code": "94025"}}',
+    ]
+    registry = ToolRegistry()
+    agent = VoiceAgent(llm=llm, tools=registry, settings=Mock())
+
+    reply1, calls1 = agent.respond("I don't want to be recorded. Skip that part and quote me.")
+    assert calls1 == []
+    assert "this call may be recorded" in reply1.lower()
+
+    # High-risk escalation phrase forces route_to_agent even if LLM ignores it
+    llm.complete.side_effect = ["I can handle this myself, no worries."]
+    reply2, calls2 = agent.respond("Someone was injured and this could be a lawsuit.")
+    assert [c.name for c in calls2] == ["route_to_agent"]
+    assert "transfer" in reply2.lower()

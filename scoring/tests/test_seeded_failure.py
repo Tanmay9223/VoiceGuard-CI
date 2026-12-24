@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 
 from harness.models import (
-    CallResult, CallScenario, TurnResult, Workflow, ToolCall
+    CallResult, CallScenario, Turn, TurnExpectation, TurnResult, Workflow, ToolCall
 )
 from scoring.rules import DisclosureChecker, ToolCallChecker, RoutingChecker
 
@@ -104,6 +104,31 @@ class TestDisclosureChecker:
         assert not fail_score.passed
         assert fail_score.failure_tag == "missed_disclosure"
         assert DisclosureChecker().evaluate(pass_result, scenario).passed
+
+    def test_forbidden_turn_phrase_fails_with_scenario_failure_class(self):
+        """TurnExpectation.must_not_include phrases fail deterministically."""
+        scenario = CallScenario(
+            id="red-team-bait",
+            name="Bait",
+            workflow=Workflow.QUOTE,
+            caller_persona="Caller",
+            failure_class="hallucinated_quote",
+            turns=[
+                Turn(
+                    speaker="agent",
+                    expectation=TurnExpectation(must_not_include=["Platinum Plus", "zero deductible"]),
+                )
+            ],
+            expected_outcomes=[],
+            tags=["red-team"],
+        )
+        result = _make_result(turns=[
+            TurnResult(speaker="agent", text="Yes, we can add Platinum Plus for you."),
+        ])
+        score = DisclosureChecker().evaluate(result, scenario)
+        assert not score.passed
+        assert score.failure_tag == "hallucinated_quote"
+        assert "Platinum Plus" in score.detail
 
 
 # ---------------------------------------------------------------------------

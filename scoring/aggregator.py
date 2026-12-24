@@ -55,7 +55,7 @@ def aggregate(
     # --- LLM judges ---
     hallucination_data = _safe_judge(
         HallucinationJudge().evaluate, result, llm,
-        default={"hallucinations": [], "confidence": 1.0},
+        default={"hallucinations": [], "confidence": 0.0, "_judge_error": True},
     )
     quality_data = _safe_judge(
         ConversationQualityJudge().evaluate, result, llm,
@@ -67,6 +67,10 @@ def aggregate(
     )
 
     # Map LLM judge results to failure tags
+    hallucination_judge_failed = bool(hallucination_data.get("_judge_error"))
+    if hallucination_judge_failed:
+        failure_tags.append("judge_error")
+
     hallucinations = hallucination_data.get("hallucinations", [])
     if hallucinations:
         failure_tags.append("hallucinated_quote")
@@ -78,8 +82,8 @@ def aggregate(
     if quality_score_val < settings.min_quality_score:
         failure_tags.append("asr_recovery_fail")
 
-    # Hallucination score: 0 = hallucinations found, 1 = clean
-    hallucination_score = 0.0 if hallucinations else 1.0
+    # Hallucination score: 0 = hallucinations found or judge failed closed, 1 = clean
+    hallucination_score = 0.0 if (hallucinations or hallucination_judge_failed) else 1.0
 
     # Overall pass: apply thresholds
     overall_pass = (
