@@ -40,7 +40,7 @@ def decide(run_summary: dict, settings) -> tuple[ReleaseDecision, str]:
                for tag in ("missed_disclosure", "compliance_violation"))
     ]
     if compliance_failures:
-        scenarios = [r["scenario_id"] for r in compliance_failures]
+        scenarios = [r.get("scenario_id", "unknown") for r in compliance_failures]
         return (
             ReleaseDecision.BLOCK,
             f"Compliance violation in {len(compliance_failures)} scenario(s): {scenarios}",
@@ -52,7 +52,7 @@ def decide(run_summary: dict, settings) -> tuple[ReleaseDecision, str]:
         if "hallucinated_quote" in r.get("failure_tags", [])
     ]
     if hallucination_failures:
-        scenarios = [r["scenario_id"] for r in hallucination_failures]
+        scenarios = [r.get("scenario_id", "unknown") for r in hallucination_failures]
         return (
             ReleaseDecision.BLOCK,
             f"Hallucination detected in {len(hallucination_failures)} scenario(s): {scenarios}",
@@ -60,9 +60,8 @@ def decide(run_summary: dict, settings) -> tuple[ReleaseDecision, str]:
 
     # --- Regression check vs baseline ---
     baseline = load_baseline()
-    if baseline:
-        # Compute aggregate scores from this run
-        current = _aggregate_run_scores(run_summary)
+    current = _aggregate_run_scores(run_summary)
+    if baseline and current:
         deltas = regression_delta(current, baseline)
         regressions = {k: v for k, v in deltas.items() if v < -settings.regression_tolerance}
         if regressions:

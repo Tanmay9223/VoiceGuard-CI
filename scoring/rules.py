@@ -103,7 +103,6 @@ class ToolCallChecker:
             return RuleScore(passed=True, detail="No tool calls expected for this scenario.")
 
         actual_calls = result.all_tool_calls()
-        actual_names = {tc.name for tc in actual_calls}
 
         calls_by_name = {}
         for tc in actual_calls:
@@ -123,11 +122,12 @@ class ToolCallChecker:
 
             # Part 2: Were required args present in any call to this tool?
             arg_ok = False
+            last_arg_issues: list[str] = []
             for tc in matching:
                 arg_issues = []
                 for arg_key, expected_val in expected_args.items():
                     actual_val = tc.args.get(arg_key)
-                    if actual_val is None:
+                    if actual_val is None or (isinstance(actual_val, str) and not actual_val.strip()):
                         arg_issues.append(f"missing arg {arg_key!r}")
                     elif expected_val and str(actual_val).strip() != str(expected_val).strip():
                         # Only check value if expected_val is not empty/wildcard
@@ -138,10 +138,12 @@ class ToolCallChecker:
                 if not arg_issues:
                     arg_ok = True
                     break
+                last_arg_issues = arg_issues
 
             if not arg_ok:
+                detail = "; ".join(last_arg_issues) if last_arg_issues else "invalid args"
                 issues.append(
-                    f"Tool {tool_name!r} was called but with incorrect/missing args. "
+                    f"Tool {tool_name!r} was called but with incorrect/missing args ({detail}). "
                     f"Expected args: {expected_args}"
                 )
 

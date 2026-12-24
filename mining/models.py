@@ -3,7 +3,7 @@ mining/models.py
 Data models for the Hard-Case Mining pipeline.
 """
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 
@@ -19,7 +19,7 @@ class ProductionCall:
     """A proxy model representing a completed call transcript."""
     call_id: str
     turns: list[ProductionTurn]
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     def full_transcript(self) -> str:
         lines = [f"[{t.speaker.upper()}]: {t.text}" for t in self.turns]

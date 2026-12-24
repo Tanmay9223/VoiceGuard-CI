@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from harness.agent import VoiceAgent
@@ -133,7 +133,7 @@ class CallRunner:
             failure_tags=[],
             passed=False,   # scoring phase sets this
             error=error,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
 
     def _run_caller_turn(self, text: str, use_audio: bool) -> TurnResult:

@@ -29,8 +29,8 @@ jobs:
       - name: Validate scenarios
         run: python -m harness.validate scenarios/
 
-      - name: Run seeded failure tests
-        run: pytest scoring/tests/test_seeded_failure.py -v
+      - name: Run full test suite
+        run: python -m pytest -v
 
       - name: Run eval suite (CI gate scenarios, mock LLM)
         run: python -m harness.run --tags ci-gate --mock-llm || true
@@ -61,16 +61,12 @@ jobs:
           import json, os
           from pathlib import Path
           from ci.baseline import save_baseline
+          from ci.gate import _aggregate_run_scores
 
           results_dir = Path('data/results')
           latest = sorted(results_dir.glob('run-*.json'), key=lambda p: p.stat().st_mtime, reverse=True)[0]
           run_data = json.loads(latest.read_text())
-          metrics = ['compliance_score', 'hallucination_score', 'quality_score', 'tool_accuracy']
-          results = run_data.get('results', [])
-          agg = {}
-          for m in metrics:
-              vals = [float(r.get('scores', {}).get(m, 0)) for r in results if 'scores' in r]
-              agg[m] = sum(vals) / len(vals) if vals else 0.0
+          agg = _aggregate_run_scores(run_data)
           agg.update({
               'run_id': run_data.get('run_id'),
               'total_scenarios': run_data.get('total', 0),

@@ -137,9 +137,14 @@ def _run_scenarios(scenario_paths: list[Path], output_dir: Path) -> list[dict]:
             for r in results
         ],
     }
+    from ci.gate import decide
+    decision, decision_reason = decide(summary, settings)
+    summary["release_decision"] = decision.value
+    summary["decision_reason"] = decision_reason
+
     out_path = output_dir / f"run-{run_id}.json"
     out_path.write_text(json.dumps(summary, indent=2))
-    logger.info("Results written to %s", out_path)
+    logger.info("Results written to %s (decision=%s)", out_path, decision.value)
     return results
 
 

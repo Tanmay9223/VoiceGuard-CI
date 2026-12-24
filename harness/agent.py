@@ -123,8 +123,12 @@ class VoiceAgent:
             if line.startswith("{") and '"tool"' in line:
                 try:
                     data = json.loads(line)
-                    if "tool" in data:
-                        return data
                 except json.JSONDecodeError:
-                    pass
+                    continue
+                if not isinstance(data, dict):
+                    continue
+                tool_name = data.get("tool")
+                tool_args = data.get("args", {})
+                if isinstance(tool_name, str) and tool_name.strip() and isinstance(tool_args, dict):
+                    return {"tool": tool_name.strip(), "args": tool_args}
         return None

@@ -117,8 +117,8 @@ class ToolRegistry:
         fn, _ = _REGISTRY[tool_name]
         try:
             response = fn(**kwargs)
-        except ValueError as exc:
-            logger.error("[Tool] %s raised ValueError: %s", tool_name, exc)
+        except (ValueError, TypeError) as exc:
+            logger.error("[Tool] %s failed with %s: %s", tool_name, type(exc).__name__, exc)
             response = {"error": str(exc)}
 
         tc = ToolCall(name=tool_name, args=kwargs, response=response)

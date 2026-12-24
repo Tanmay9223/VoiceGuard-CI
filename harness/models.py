@@ -6,7 +6,7 @@ These typed contracts flow through every module — harness, scoring, CI gate, a
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
 
@@ -87,7 +87,7 @@ class TurnResult:
     audio_bytes: bytes | None = None    # populated only when use_audio_pipeline=True
     tool_calls: list[ToolCall] = field(default_factory=list)
     latency_ms: float = 0.0
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 @dataclass
@@ -99,7 +99,7 @@ class CallResult:
     failure_tags: list[str] = field(default_factory=list)
     passed: bool = False
     error: str | None = None            # set if the call raised an exception
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     def full_transcript(self) -> str:
         """Return full call as a single string for LLM judges."""
@@ -122,7 +122,7 @@ class EvalRun:
     commit_sha: str
     results: list[CallResult]
     release_decision: ReleaseDecision = ReleaseDecision.SHIP
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     def passed_count(self) -> int:
         return sum(1 for r in self.results if r.passed)
@@ -147,14 +147,14 @@ class RuleScore:
 class EvalScore:
     """Aggregated score for a single CallResult."""
     compliance_score: float             # 0–1, rule-based (DisclosureChecker + RoutingChecker)
-    hallucination_score: float          # 0–1, LLM judge (0 = no hallucinations)
+    hallucination_score: float          # 0–1, LLM judge (1.0 = no hallucinations, 0.0 = hallucinated)
     quality_score: float                # 1–5, LLM judge
     tool_accuracy: float                # 0–1, rule-based (ToolCallChecker)
     failure_tags: list[str] = field(default_factory=list)
     overall_pass: bool = False
     run_id: str = ""
     scenario_id: str = ""
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     def to_dict(self) -> dict[str, Any]:
         return {
